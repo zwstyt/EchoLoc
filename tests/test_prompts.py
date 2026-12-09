@@ -28,12 +28,14 @@ class PromptTest(unittest.TestCase):
     def test_audio_judge_is_blinded_to_candidate_path_and_accepts_replicate(self) -> None:
         row = {
             "language": "en",
+            "visible_query": {"text": "Say this gently."},
             "audio_content": "Let's take it one step at a time.",
             "final_generated_control": {"Global": {}, "Control": []},
             "render_path": "best.wav",
         }
         messages = audio_judge_prompt(row, 2)
         payload = json.loads(messages[1]["content"])
+        self.assertEqual(payload["visible_query"], "Say this gently.")
         self.assertEqual(payload["response_text"], "Let's take it one step at a time.")
         self.assertEqual(payload["independent_call"], 2)
         prompt = json.dumps(messages)

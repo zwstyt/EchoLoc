@@ -7,7 +7,7 @@ from copy import deepcopy
 from itertools import count
 from pathlib import Path
 
-from echoloc_pipeline.calibration import FailureMemory, calibrate, control_key
+from echoloc_pipeline.calibration import FailureMemory, calibrate
 from echoloc_pipeline.construct import construct_query, propose_queries
 
 
@@ -178,6 +178,8 @@ class CalibrationTest(unittest.TestCase):
                 memory=memory,
             )
             self.assertFalse(result["accepted"])
+            self.assertEqual(sum(a["stage"] == "resample" for a in result["attempts"]), 3)
+            self.assertEqual(sum(a["stage"] == "render" for a in result["attempts"]), 4)
             row = json.loads(memory_path.read_text(encoding="utf-8"))
             self.assertIn("content_below_hard_minimum", row["reasons"])
             self.assertNotIn("audio_ref", row)
@@ -236,7 +238,7 @@ class CalibrationTest(unittest.TestCase):
                 policy=accepted_policy(),
             )
 
-    def test_terminal_spec_rejection_is_recorded_in_memory(self) -> None:
+    def test_terminal_spec_rejection_does_not_update_failure_memory(self) -> None:
         memory = FailureMemory(capacity=5, top_k=2)
         invalid = plan()
         result = calibrate(
@@ -253,8 +255,7 @@ class CalibrationTest(unittest.TestCase):
             memory=memory,
         )
         self.assertFalse(result["accepted"])
-        self.assertEqual(len(memory.entries), 1)
-        self.assertEqual(memory.entries[control_key(invalid)]["frequency"], 1)
+        self.assertFalse(memory.entries)
 
 
 if __name__ == "__main__":

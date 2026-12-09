@@ -101,6 +101,18 @@ class FinalizeControlsTest(unittest.TestCase):
             "accepted": 0, "rejected": 2, "counts": {"train": 0, "val": 0},
         })
 
+    def test_fixture_reference_requires_opt_in_and_labels_export(self) -> None:
+        self.decisions[0]["selected"]["audio_ref"] = "fixture:query-001/custom/1"
+        args = self.finalize_args()
+        with self.assertRaisesRegex(ManifestError, "requires --allow-fixtures"):
+            finalize_controls.run(args)
+        self.assertFalse(args.out_dir.exists())
+        args.allow_fixtures = True
+        finalize_controls.run(args)
+        control = indexed_rows(args.out_dir / "response_controls.jsonl")["query-001"]
+        self.assertIs(control["fixture_scores"], True)
+        self.assertIs(json.loads((args.out_dir / "manifest.json").read_text())["fixture_scores"], True)
+
     def test_checks_accepted_plan_and_selected_render(self) -> None:
         decision = self.decisions[0]
         for invalid, message in (

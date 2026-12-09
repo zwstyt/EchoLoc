@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 
 from echoloc_pipeline.critics import delivery_instruction
+from echoloc_pipeline.emotions import canonical_emotion
 
-from .manifests import indexed_rows, provenance_fields
+from .manifests import indexed_rows, is_fixture_record, provenance_fields
 
 EMO_TOKEN = "<|EMO_CHANGE|>"
 
@@ -29,17 +30,22 @@ def normalize_instruction(text: str) -> str:
     return re.sub(r"^\s*(please\s+)?(use|with|in)\s+", "", text, flags=re.I).strip()
 
 
-def has_emotion_change(controls: list[dict]) -> bool:
-    emotions = [str(seg.get("emotion", "")).strip().lower() for seg in controls]
-    levels = [str(seg.get("level", "")).strip() for seg in controls]
-    if len(set(emotions)) > 1 or len(set(levels)) > 1:
-        return True
-    vad = [seg.get("vad_coordinates") for seg in controls]
-    for left, right in zip(vad, vad[1:]):
-        if left is not None and right is not None:
-            if max(abs(a - b) for a, b in zip(left, right)) >= 0.25:
-                return True
-    return False
+def format_paper_plan(plan: dict) -> str:
+    """Write the line-oriented STYLE, TEXT and SPAN target."""
+    def single_line(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+
+    lines = [f"<STYLE> {single_line(plan['style'])}", f"<TEXT> {single_line(plan['text'])}"]
+    for index, span in enumerate(plan["spans"], 1):
+        quoted_text = json.dumps(span["text"], ensure_ascii=False)
+        vad = ",".join(str(value) for value in span["vad"])
+        lines.append(
+            f"<SPAN id={index} text={quoted_text} emotion={span['emotion']} "
+            f"VAD=({vad}) intensity={span['intensity']}>"
+        )
+        if span.get("transition"):
+            lines.append(EMO_TOKEN)
+    return "\n".join(lines)
 
 
 def serialize(row: dict) -> dict:
@@ -56,6 +62,8 @@ def serialize(row: dict) -> dict:
         raise ValueError("expected a Global object and a non-empty Control array")
 
     segments = []
+    labels: list[str] = []
+    paper_spans = []
     for seg in controls:
         if not isinstance(seg, dict):
             raise ValueError("each control segment must be an object")
@@ -69,36 +77,58 @@ def serialize(row: dict) -> dict:
             or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in vad)
         ):
             raise ValueError("vad_coordinates must contain three numbers in [0, 1]")
+        intensity = seg.get("intensity")
+        if intensity is not None and (type(intensity) not in (int, float) or not 0 <= intensity <= 1):
+            raise ValueError("intensity must be a number in [0, 1]")
         delivery = normalize_instruction(instruction(seg, language))
         if not delivery:
             raise ValueError("empty delivery instruction after normalization")
         segments.append({"instruct": delivery, "txt": text})
+        label = seg.get("emotion")
+        canonical = canonical_emotion(label)
+        # Older controls may use free-text labels. Preserve the compact target.
+        labels.append(canonical or (label.strip().casefold() if isinstance(label, str) else ""))
+        if canonical is not None and vad is not None and intensity is not None:
+            paper_spans.append({"text": text, "emotion": canonical, "vad": vad, "intensity": intensity})
 
     transcript_parts = [seg["txt"] for seg in segments]
     transcript = "".join(transcript_parts)
     for field in ("audio_content", "response_text"):
         if field in row and row[field] != transcript:
             raise ValueError(f"Control.sample_text spans must concatenate to {field} exactly")
-    change = has_emotion_change(controls)
-    if change:
-        separator = f" {EMO_TOKEN} " if language == "en" else EMO_TOKEN
-        transcript = separator.join(part.strip() for part in transcript_parts)
+    transitions = [bool(left and right and left != right) for left, right in zip(labels, labels[1:])]
+    separator = f" {EMO_TOKEN} " if language == "en" else EMO_TOKEN
+    marked_parts = [transcript_parts[0]]
+    for index, (transition, part) in enumerate(zip(transitions, transcript_parts[1:])):
+        if transition:
+            marked_parts[-1] = marked_parts[-1].rstrip()
+            marked_parts.extend((separator, part.lstrip()))
+            if len(paper_spans) == len(segments):
+                paper_spans[index]["transition"] = 1
+        else:
+            marked_parts.append(part)
+    marked_text = "".join(marked_parts)
 
     flow = (" Then " if language == "en" else "；随后").join(seg["instruct"] for seg in segments)
     global_instruct = instruction(global_fields, language)
     style = (" " if language == "en" else "；").join((global_instruct, flow))
-    return {
+    result = {
         "qid": qid,
         "query_type": row.get("query_type"),
         "language": language,
-        "need_emochange": change,
+        "need_emochange": any(transitions),
         "segments": segments,
-        "combined": {"instruct": style, "txt": transcript},
-        "combined_no_speaker": {"instruct": flow, "txt": transcript},
+        "combined": {"instruct": style, "txt": marked_text},
+        "combined_no_speaker": {"instruct": flow, "txt": marked_text},
         "source_query": row.get("visible_query"),
         "generation": {"method": "deterministic_from_response_control"},
         **provenance_fields(row),
     }
+    if len(paper_spans) == len(segments):
+        result["paper_plan"] = {"style": style, "text": transcript, "spans": paper_spans}
+    if is_fixture_record(row):
+        result["fixture_scores"] = True
+    return result
 
 
 def main() -> None:

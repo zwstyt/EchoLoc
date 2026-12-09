@@ -7,7 +7,10 @@ from pathlib import Path
 
 from echoloc_pipeline.critics import validate_plan
 
-from .manifests import ManifestError, Row, provenance_fields, read_aligned_rows, read_allowlist, required_text, write_outputs
+from .manifests import (
+    ManifestError, Row, is_fixture_record, provenance_fields, read_aligned_rows, read_allowlist,
+    required_text, write_outputs,
+)
 
 
 def aligned_metadata(qid: str, assignment: Row, *rows: Row) -> Row:
@@ -48,14 +51,20 @@ def run(args: argparse.Namespace) -> None:
     query_audio = []
     controls = []
     counts = {"train": 0, "val": 0}
+    has_fixtures = False
     for qid, decision in sorted(decisions.items()):
+        plan = decision.get("plan")
+        selected = decision.get("selected")
+        fixture = any(isinstance(row, dict) and is_fixture_record(row) for row in (decision, plan, selected))
+        if fixture and not getattr(args, "allow_fixtures", False):
+            raise ManifestError(f"{qid}: simulated demo decision requires --allow-fixtures")
+        has_fixtures |= fixture
         accepted = decision.get("accepted")
         if accepted is False:
             continue
         if accepted is not True:
             raise ManifestError(f"{qid}: decision.accepted must be a boolean")
 
-        plan = decision.get("plan")
         if not isinstance(plan, dict) or plan.get("qid") != qid:
             raise ManifestError(f"{qid}: accepted plan must have the decision's qid")
         if plan.get("language") not in ("en", "zh"):
@@ -64,7 +73,6 @@ def run(args: argparse.Namespace) -> None:
         if problems:
             raise ManifestError(f"{qid}: invalid accepted plan ({', '.join(problems)})")
 
-        selected = decision.get("selected")
         if not isinstance(selected, dict) or selected.get("accepted") is not True:
             raise ManifestError(f"{qid}: accepted decision must select an accepted render")
         response_ref = required_text(selected, "audio_ref", qid)
@@ -83,11 +91,15 @@ def run(args: argparse.Namespace) -> None:
             **aligned_metadata(qid, assignment, decision, plan, audio_row),
             "split": assignment["split"],
             "response_audio_ref": response_ref,
+            **({"fixture_scores": True} if fixture else {}),
         })
         approved.append(assignment)
         query_audio.append(audio_row)
         counts[assignment["split"]] += 1
 
+    summary = {"accepted": len(approved), "rejected": len(decisions) - len(approved), "counts": counts}
+    if has_fixtures:
+        summary["fixture_scores"] = True
     write_outputs(
         args.out_dir,
         {
@@ -95,7 +107,7 @@ def run(args: argparse.Namespace) -> None:
             "query_audio.jsonl": query_audio,
             "response_controls.jsonl": controls,
         },
-        {"accepted": len(approved), "rejected": len(decisions) - len(approved), "counts": counts},
+        summary,
     )
 
 
@@ -103,6 +115,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("allowlist", "decisions", "query-audio", "out-dir"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
+    parser.add_argument("--allow-fixtures", action="store_true", help="Permit simulated decisions in a demo export.")
     args = parser.parse_args()
     try:
         run(args)

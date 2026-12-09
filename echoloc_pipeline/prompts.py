@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .emotions import CANONICAL_EMOTIONS
+
 
 def query_candidate_prompt(passage_text: str, language: str) -> list[dict[str, str]]:
     """Request situated dialogue and instruction queries from one passage."""
@@ -20,9 +22,9 @@ def query_candidate_prompt(passage_text: str, language: str) -> list[dict[str, s
         "Write two synthetic user queries in the requested language. The first is a natural, self-contained "
         "utterance to an assistant. The second is a voice-performance instruction giving both the intended "
         "delivery and the exact words to speak. Generalize names and plot details. Describe audible features "
-        "of the user's voice, such as changes in pitch, pace, or intensity. For the instruction query, the "
-        "user's voice can be neutral. Return JSON with an items list. Each item needs query_type (dialogue or "
-        "instruction), visible_query_text, query_voice (an object describing intended delivery), and "
+        "of the user's voice, such as changes in pitch, pace, or intensity. For the instruction query, describe "
+        "a neutral read of the whole instruction. Return JSON with an items list. Each item needs "
+        "query_type (dialogue or instruction), visible_query_text, query_voice (an object describing intended delivery), and "
         "response_goal. Base the response goal on the visible query."
     )
     return [
@@ -76,7 +78,7 @@ def response_plan_prompt(candidate: dict[str, Any]) -> list[dict[str, str]]:
             },
             "Control": [
                 {
-                    "emotion": "short emotion label",
+                    "emotion": " | ".join(CANONICAL_EMOTIONS),
                     "level": "Level_1_Subtle | Level_2_Mild | Level_3_Strong | Level_4_Extreme",
                     "intensity": 0.5,
                     "instruct_zh": "local delivery instructions in Chinese",
@@ -176,14 +178,16 @@ def audio_judge_prompt(response_row: dict[str, Any], replicate: int) -> list[dic
         "diagnosis": "brief actionable reason",
     }
     system = (
-        "Evaluate the supplied speech audio against the response text and intended delivery plan. "
+        "Evaluate the supplied speech audio against the visible query, response text and intended delivery plan. "
         "Score affect, intensity, transition, identity, content, and naturalness separately on [0,1]. "
         "List a severe hard failure only for content error, voice-identity failure, audio corruption, "
         "or unintelligibility. Use the corresponding hard-failure labels content, identity, corruption "
         "and intelligibility. Use an empty list when no severe fault is present. Use the full score range. "
         "Return JSON only."
     )
+    visible_query = response_row.get("visible_query")
     payload = {
+        "visible_query": visible_query.get("text") if isinstance(visible_query, dict) else None,
         "response_text": response_row.get("audio_content", response_row.get("response_text")),
         "intended_control": (
             response_row.get("response_generated_control")

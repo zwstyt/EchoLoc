@@ -116,6 +116,86 @@ class OfflinePipelineTest(unittest.TestCase):
         result = serialize_controls.serialize(row)
         self.assertEqual(result["combined"], {"instruct": "平静。 语速平缓。", "txt": "The answer."})
         self.assertEqual(result["source"], {"source_id": "invented", "self_authored": True})
+        self.assertNotIn("paper_plan", result)
+
+    def test_transition_markers_follow_adjacent_canonical_labels(self) -> None:
+        row = {
+            "qid": "three-spans",
+            "language": "en",
+            "response_text": "First. Second. Third.",
+            "final_generated_control": {
+                "Global": {"instruct_en": "Speak softly."},
+                "Control": [
+                    {"instruct_en": "Quietly.", "emotion": "Calm", "level": "Level_1_Subtle",
+                     "vad_coordinates": [0.2, 0.2, 0.2], "intensity": 0.2, "sample_text": "First. "},
+                    {"instruct_en": "Firmly.", "emotion": "平静", "level": "Level_3_Strong",
+                     "vad_coordinates": [0.7, 0.8, 0.7], "intensity": 0.8, "sample_text": "Second. "},
+                    {"instruct_en": "With a smile.", "emotion": "happy", "level": "Level_3_Strong",
+                     "vad_coordinates": [0.7, 0.8, 0.7], "intensity": 0.8, "sample_text": "Third."},
+                ],
+            },
+        }
+        result = serialize_controls.serialize(row)
+        self.assertEqual(result["combined"]["txt"], "First. Second. <|EMO_CHANGE|> Third.")
+        structured = result["paper_plan"]
+        self.assertEqual(structured["text"], row["response_text"])
+        self.assertEqual([span["emotion"] for span in structured["spans"]], ["calm", "calm", "happy"])
+        self.assertEqual([span.get("transition", 0) for span in structured["spans"]], [0, 1, 0])
+        self.assertEqual(structured["spans"][1]["intensity"], 0.8)
+        formatted = serialize_controls.format_paper_plan(structured).splitlines()
+        self.assertEqual(formatted[1], "<TEXT> First. Second. Third.")
+        self.assertEqual(formatted[3], '<SPAN id=2 text="Second. " emotion=calm VAD=(0.7,0.8,0.7) intensity=0.8>')
+        self.assertEqual(formatted[4], "<|EMO_CHANGE|>")
+        controls = row["final_generated_control"]["Control"]
+        controls[2]["emotion"] = "calm"
+        result = serialize_controls.serialize(row)
+        self.assertEqual(result["combined"]["txt"], row["response_text"])
+        self.assertFalse(result["need_emochange"])
+
+    def test_paper_sft_requires_approved_structured_spans_and_checks_style(self) -> None:
+        for rows in (self.allowlist, self.audio, self.response, self.target):
+            del rows[1:]
+        response = self.response[0]
+        response["audio_content"] = "Here it is."
+        response["query_type"] = "dialogue"
+        span = {
+            "sample_text": "Here it is.", "emotion": "happy", "vad_coordinates": [0.8, 0.5, 0.6],
+            "instruct_en": "Speak brightly.",
+        }
+        response["final_generated_control"] = {
+            "Global": {"instruct_en": "Speak clearly."}, "Control": [span],
+        }
+        self.target[0] = serialize_controls.serialize(response)
+        args = self.sft_args()
+        args.target_format = "paper"
+        with self.assertRaisesRegex(ManifestError, "paper target requires"):
+            prepare_sft.run(args)
+        span["intensity"] = 0.6
+        self.target[0] = serialize_controls.serialize(response)
+        self.target[0]["combined"]["instruct"] = "Speak angrily."
+        args = self.sft_args()
+        args.target_format = "paper"
+        with self.assertRaisesRegex(ManifestError, "target style differs"):
+            prepare_sft.run(args)
+        self.target[0] = serialize_controls.serialize(response)
+        args = self.sft_args()
+        args.target_format = "paper"
+        prepare_sft.run(args)
+        answer = indexed_rows(args.out_dir / "train.jsonl")["fixture-en"]["answer"]
+        self.assertTrue(answer.startswith("<STYLE> Speak clearly. Speak brightly.\n<TEXT> Here it is.\n"))
+        self.assertTrue(answer.endswith('emotion=happy VAD=(0.8,0.5,0.6) intensity=0.6>'))
+
+    def test_sft_requires_opt_in_for_fixture_scores(self) -> None:
+        self.target[0]["fixture_scores"] = True
+        args = self.sft_args()
+        with self.assertRaisesRegex(ManifestError, "requires --allow-fixtures"):
+            prepare_sft.run(args)
+        self.assertFalse(args.out_dir.exists())
+        args.allow_fixtures = True
+        prepare_sft.run(args)
+        row = indexed_rows(args.out_dir / "train.jsonl")["fixture-en"]
+        self.assertIs(row["fixture_scores"], True)
+        self.assertIs(json.loads((args.out_dir / "manifest.json").read_text())["fixture_scores"], True)
 
     def test_requires_complete_approved_qid_set(self) -> None:
         self.audio[0]["qid"] = "unknown"

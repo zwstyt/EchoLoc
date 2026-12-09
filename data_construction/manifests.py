@@ -34,6 +34,16 @@ def required_text(row: Row, key: str, label: str) -> str:
     return value
 
 
+def is_fixture_record(row: Row) -> bool:
+    if row.get("fixture_scores") is True:
+        return True
+    for field in ("audio_ref", "response_audio_ref"):
+        ref = row.get(field)
+        if isinstance(ref, str) and ref.startswith("fixture:"):
+            return True
+    return False
+
+
 def check_provenance(value: Any, label: str) -> None:
     if isinstance(value, dict):
         for key in PROVENANCE_KEYS.intersection(value):

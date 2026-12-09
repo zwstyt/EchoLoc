@@ -28,7 +28,7 @@ Call `propose_queries(passage, language, planner)` from `echoloc_pipeline.constr
 
 Pass an approved query to `construct_query` with its visible text, intended query delivery, and response goal. The planner returns a transcript and a Global/Control plan. It describes one to four ordered segments with the exact spoken text, emotion, level, VAD, and delivery instruction. Preserve the whitespace at span boundaries to recover the response transcript exactly.
 
-The loop checks the plan locally, requests a text-only Spec score, renders custom and design candidates, and asks the Audio Critic to compare each waveform with the intended plan. The audio callback receives a repeat index and an audio reference. Pass the waveform to the judge without filenames or renderer names when blinding your comparisons.
+The loop checks the plan locally, requests a text-only Spec score, renders custom and design candidates, and asks the Audio Critic to compare each waveform with the intended plan. The audio callback receives a repeat index and an audio reference. Pass an anonymized waveform to the judge for blinded comparisons. Use an aligner and attribute extractor in the callback if your run needs span timings and realized acoustic attributes.
 
     from pathlib import Path
 
@@ -56,12 +56,12 @@ The loop checks the plan locally, requests a text-only Spec score, renders custo
 
 Replace the callback names with your provider integration. The renderer takes a path name, either custom or design, and a plan. Each invocation returns a distinct waveform reference that remains readable after later draws. The optional revision callback takes the current plan and critic findings, including matching memory records, and returns a revised plan for the same query. Store each result as one JSONL row, then [finalize the accepted controls](../data_construction/PROCESS.md#finalize-critic-decisions).
 
-The optional JSONL failure store is for a single construction worker. It records the language, a voice-description fingerprint, averaged VAD, frequency, and reason codes for terminal failures. Keep this file and per-attempt traces in your local run directory.
+The optional JSONL failure store is for a single construction worker. It records the language, a voice-description fingerprint, averaged VAD, frequency, and reason codes for terminal failures that reached the Audio Critic. Keep this file and per-attempt traces in your local run directory.
 
 ## 4. Keep policy provenance explicit
 
 The audio weights (.40, .15, .15, .10, .10, .10), aggregate threshold (.72), three independent judgments and limit of three plan-fixed resamples are reported in the paper supplement.
 
-The sample policy uses demonstration values for Spec weights, its threshold, audio hard minima, and the revision budget. The reference loop requires every repeated audio judgment to pass and uses their mean to rank passing candidates. Its failure memory retrieves by language and voice bucket, then by VAD distance, frequency, and recency. These choices describe the released reference implementation. Record the policy used for each run.
+The sample policy uses demonstration values for Spec weights, its threshold, audio hard minima, and the revision budget. The reference loop requires every repeated audio judgment to pass and uses their mean to rank passing candidates. The fixed-plan retry budget applies once per query. A revised plan goes through both render paths again. The loop retrieves failure memory for revision by language and voice bucket, then by VAD distance, frequency, and recency. The paper reports a richer store with planned and realized controls and field-level diagnoses. Record the policy used for each run.
 
 Spec schema and coverage scores must each equal one. Severe Audio Critic flags cover content errors, speaker-identity failures, corruption and unintelligibility. The prompts return all required dimensions and surface brief diagnoses to the caller.

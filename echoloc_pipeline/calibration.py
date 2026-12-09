@@ -130,10 +130,10 @@ def calibrate(
     whose waveform remains readable after later render calls.
     """
     loop = policy["loop"]
-    retries = loop["fixed_plan_retries"]
+    retries_left = loop["fixed_plan_retries"]
     revisions = loop["plan_revisions"]
     audio_repeats = loop["audio_repeats"]
-    if any(type(n) is not int or n < 0 for n in (retries, revisions)) or type(audio_repeats) is not int or audio_repeats < 1:
+    if any(type(n) is not int or n < 0 for n in (retries_left, revisions)) or type(audio_repeats) is not int or audio_repeats < 1:
         raise ValueError("loop budgets must be non-negative integers and audio_repeats must be positive")
     qid, language = plan.get("qid"), plan.get("language")
     if not isinstance(qid, str) or not qid.strip() or language not in ("en", "zh"):
@@ -183,20 +183,17 @@ def calibrate(
         if spec["accepted"]:
             candidates = [render_and_score(path, revision, "render") for path in PATHS]
             finest = max(candidates, key=lambda c: (c["accepted"], c["score"]))
-            if not finest["accepted"]:
-                for _ in range(retries):
-                    candidate = render_and_score(finest["path"], revision, "resample")
-                    candidates.append(candidate)
-                    if candidate["accepted"]:
-                        finest = candidate
-                        break
+            while not finest["accepted"] and retries_left:
+                retries_left -= 1
+                candidate = render_and_score(finest["path"], revision, "resample")
+                candidates.append(candidate)
+                if candidate["accepted"]:
+                    finest = candidate
             if finest["accepted"]:
                 return {"qid": qid, "accepted": True, "plan": plan, "selected": finest, "attempts": attempts}
             feedback["audio"] = candidates
             reasons = list(dict.fromkeys(reason for item in candidates for reason in item["reasons"]))
             persistent_failure = (deepcopy(plan), reasons)
-        elif locally_valid:
-            persistent_failure = (deepcopy(plan), list(spec["reasons"]))
 
         if revision < revisions and revise is not None:
             if memory is not None and locally_valid:

@@ -56,7 +56,7 @@ def main() -> None:
             audio_judge=judge_audio,
             policy=policy,
         )
-        traces.append(result)
+        traces.append({**result, "fixture_scores": True})
 
     write_outputs(
         args.out_dir,
