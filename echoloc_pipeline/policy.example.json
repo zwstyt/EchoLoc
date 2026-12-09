@@ -1,0 +1,35 @@
+{
+  "_note": "The paper supplement reports the audio weights, aggregate threshold, repeat count, and fixed-plan retry limit. Spec weights and threshold, audio hard minima, and the revision budget below are examples.",
+  "spec": {
+    "scale": [0, 1],
+    "weights": {
+      "schema": 0.25,
+      "coverage": 0.25,
+      "context": 0.25,
+      "legal_control": 0.25
+    },
+    "threshold": 0.75
+  },
+  "audio": {
+    "scale": [0, 1],
+    "weights": {
+      "affect": 0.4,
+      "intensity": 0.15,
+      "transition": 0.15,
+      "identity": 0.1,
+      "content": 0.1,
+      "naturalness": 0.1
+    },
+    "threshold": 0.72,
+    "hard_minima": {
+      "identity": 0.6,
+      "content": 0.75,
+      "naturalness": 0.6
+    }
+  },
+  "loop": {
+    "fixed_plan_retries": 3,
+    "plan_revisions": 1,
+    "audio_repeats": 3
+  }
+}

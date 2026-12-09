@@ -1,0 +1,3 @@
+{"qid":"demo-transfer-001","split":"train","source_kind":"self_authored","source_group":"missed-transfer"}
+{"qid":"demo-garden-002","split":"val","source_kind":"self_authored","source_group":"seedlings"}
+{"qid":"demo-key-003","split":"train","source_kind":"self_authored","source_group":"missing-key"}
